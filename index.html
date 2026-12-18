@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Mein Organizer</title>
-<meta name="claude:search" content="Persönlicher Life-Organizer für das Smartphone mit Tagesübersicht, Aufgaben, Kalender, Lebensbereichen und Notizen. Eine Schnelleingabe versteht deutsche Sätze wie „nächsten Donnerstag Zahnarzt anrufen“. Optik in Bordeaux, Creme und Beige, mit Dark Mode. Ähnlich einer Todo- und Planer-App."> 
+<meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -69,7 +69,7 @@ input,select,textarea{font:inherit;width:100%;background:var(--card);color:var(-
 <nav><div class="in" id="nav"></div></nav>
 <script>
 var AREAS=['Privat & Alltag','Beruf & Karriere','Haushalt & Wohnung','Finanzen & Verträge','Hochzeit & Events','Reisen & Freizeit','Gesundheit & Fitness','Persönliche Ziele'];
-var KEY='organizer-v1',S={tasks:[],events:[],notes:[]},tab='heute',flt='offen',farea='',calM=new Date(),selDay=ymd(new Date());
+var KEY='organizer-v1',S={tasks:[],events:[],notes:[],name:''},tab='heute',flt='offen',farea='',calM=new Date(),selDay=ymd(new Date());
 function load(){try{var r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
@@ -156,7 +156,7 @@ function openImport(){
   $('bs').onclick=function(){
     try{var o=JSON.parse($('bt').value),d=o&&o.data?o.data:o;if(!d||!Array.isArray(d.tasks))throw 0;
       if(!armed){armed=true;$('bs').textContent='Aktuelle Daten ersetzen? Nochmal tippen';return}
-      S={tasks:d.tasks||[],events:d.events||[],notes:d.notes||[]};save();closeSheet()}
+      S={tasks:d.tasks||[],events:d.events||[],notes:d.notes||[],name:d.name||S.name||''};save();closeSheet()}
     catch(e){$('bm').textContent='Das ist keine gültige Sicherung.';armed=false;$('bs').textContent='Wiederherstellen'}}
 }
 
@@ -173,7 +173,7 @@ function vHeute(){
   var n=new Date(),hr=n.getHours(),g=hr<11?'Guten Morgen':hr<18?'Guten Tag':'Guten Abend',td=today();
   var ov=S.tasks.filter(function(t){return !t.done&&t.due&&t.due<td}).sort(sortT),dt=S.tasks.filter(function(t){return !t.done&&t.due===td}).sort(sortT),
       E=evs(td),later=S.tasks.filter(function(t){return !t.done&&(!t.due||t.due>td)}).sort(sortT).slice(0,3);
-  var h='<h1>'+g+', Milena</h1><p class="sub">'+n.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})+'</p>';
+  var h='<h1>'+g+(S.name?', '+esc(S.name):'')+'</h1><p class="sub">'+n.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})+'</p>';
   var cnt=dt.length+ov.length;
   h+='<p style="margin:14px 0 0">'+(E.length+cnt===0?'Heute steht nichts an.':'Heute: '+E.length+' '+(E.length===1?'Termin':'Termine')+', '+cnt+' '+(cnt===1?'Aufgabe':'Aufgaben')+'.')+'</p>';
   if(E.length)h+='<h2>Termine</h2>'+E.map(evRow).join('');
@@ -209,6 +209,7 @@ function vBer(){
     h+='<button class="row ar" data-a="'+esc(a)+'"><span>'+esc(a)+'</span><span class="cnt">'+n+'</span></button>'});
   h+='</div><h2>Notizen</h2>';
   h+=S.notes.length?S.notes.map(function(n){return '<button class="row" data-n="'+n.id+'" style="width:100%"><span class="t"><b style="white-space:pre-wrap">'+esc(n.text)+'</b><span class="meta">'+fd(n.date)+'</span></span></button>'}).join(''):'<div class="empty">Noch keine Notizen. Wähle beim Erfassen „Notiz“.</div>';
+  h+='<h2>Einstellungen</h2><label class="meta" for="nm">Dein Name für die Begrüßung</label><input id="nm" type="text" autocomplete="given-name" placeholder="Name" value="'+esc(S.name||'')+'">';
   h+='<h2>Sicherung</h2><p class="meta" style="margin:0 0 10px">Deine Daten liegen nur auf diesem Gerät. Speichere regelmäßig eine Sicherung.</p><button class="row ar" data-bk="share"><span>Sicherung speichern oder teilen</span></button><button class="row ar" data-bk="copy"><span>Sicherung kopieren</span></button><button class="row ar" data-bk="imp"><span>Sicherung wiederherstellen</span></button><div class="meta" id="bkmsg" role="status"></div>';
   return h}
 
@@ -233,6 +234,7 @@ document.addEventListener('click',function(e){
   else if(d.day){selDay=d.day}
   else return;
   render()});
+document.addEventListener('input',function(e){if(e.target.id==='nm'){S.name=e.target.value.trim();save()}});
 render();
 if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})})}
 </script>
