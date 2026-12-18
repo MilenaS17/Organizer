@@ -289,7 +289,6 @@ function vHeute(){
   if(E.length)h+='<h2>Termine</h2>'+E.map(evRow).join('');
   if(ov.length)h+='<h2>Überfällig</h2>'+ov.map(taskRow).join('');
   if(dt.length)h+='<h2>Heute fällig</h2>'+dt.map(taskRow).join('');
-  if(E.length+cnt===0)h+='<div class="empty">Tippe auf + und schreib einfach los, zum Beispiel „morgen 15 Uhr Friseur“.</div>';
   if(later.length)h+='<h2>Als Nächstes</h2>'+later.map(taskRow).join('');
   return h}
 function vAufg(){
