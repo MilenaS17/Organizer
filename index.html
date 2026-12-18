@@ -49,7 +49,10 @@ nav button.tab.on{color:var(--acc);font-weight:600}
 .sheet>div{background:var(--bg);width:100%;max-width:560px;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom,0px));max-height:92%;overflow-y:auto;animation:up .22s ease-out}
 @keyframes up{from{transform:translateY(40px);opacity:0}}@media (prefers-reduced-motion:reduce){.sheet>div{animation:none}}
 input,select,textarea{font:inherit;width:100%;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:46px;margin-top:8px}
-.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.g2 input,.g2 select{min-width:0}
+.series-field{display:block;margin-top:12px;font-size:14px}.series-field[hidden]{display:none}
+.series-hint{font-size:14px;color:var(--mute);margin:8px 0 0}.series-error{color:var(--acc)}
+.sheet #x,.sheet .seg button{min-height:44px;min-width:44px}
 .seg{display:flex;gap:6px;margin-top:12px}.seg button{flex:1;padding:10px;border-radius:12px;border:1px solid var(--line)}.seg .on{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
 .save{width:100%;background:var(--acc);color:var(--onacc);border-radius:14px;padding:14px;margin-top:16px;font-weight:600}
 .del{width:100%;color:var(--acc);padding:14px;margin-top:4px}
@@ -72,14 +75,67 @@ var AREAS=['Privat & Alltag','Beruf & Karriere','Haushalt & Wohnung','Finanzen &
 var KEY='organizer-v1',S={tasks:[],events:[],notes:[],name:''},tab='heute',flt='offen',farea='',calM=new Date(),selDay=ymd(new Date());
 function load(){try{var r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
-function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
-function pd(s){var p=s.split('-');return new Date(+p[0],+p[1]-1,+p[2])}
+function ymd(d){return String(d.getFullYear()).padStart(4,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function pd(s){var p=s.split('-'),d=new Date(2000,0,1);d.setFullYear(+p[0],+p[1]-1,+p[2]);return d}
 function today(){return ymd(new Date())}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
 function fd(s){return pd(s).toLocaleDateString('de-DE',{weekday:'short',day:'numeric',month:'short'})}
 function $(id){return document.getElementById(id)}
 load();
+
+var REPEATS=[['','Keine Wiederholung'],['daily','Täglich'],['weekly','Wöchentlich'],['fortnightly','Alle zwei Wochen'],['monthly','Monatlich'],['yearly','Jährlich']];
+var DAY_STEPS={daily:1,weekly:7,fortnightly:14};
+function isSeries(it){return !!it.repeat&&REPEATS.slice(1).some(function(r){return r[0]===it.repeat})}
+function repeatLabel(it){return isSeries(it)?'Serie: '+REPEATS.find(function(r){return r[0]===it.repeat})[1]:''}
+function seriesDate(start,repeat,index){
+  var d=pd(start),step=DAY_STEPS[repeat];
+  if(step)d.setDate(d.getDate()+step*index);
+  else{
+    var day=d.getDate();d.setDate(1);
+    d.setMonth(d.getMonth()+index*(repeat==='yearly'?12:1));
+    var last=new Date(d);last.setMonth(last.getMonth()+1,0);
+    d.setDate(Math.min(day,last.getDate()));
+  }
+  return d.getFullYear()<=9999?ymd(d):'';
+}
+// Test a date directly instead of expanding an endless series.
+function occursOn(it,start,date){
+  if(!isSeries(it))return start===date;
+  if(!start||date<start||(it.until&&date>it.until))return false;
+  var step=DAY_STEPS[it.repeat];
+  if(step)return ((Date.parse(date)-Date.parse(start))/86400000)%step===0;
+  var a=pd(start),b=pd(date),months=(b.getFullYear()-a.getFullYear())*12+b.getMonth()-a.getMonth();
+  var period=it.repeat==='yearly'?12:1;
+  return months%period===0&&seriesDate(start,it.repeat,months/period)===date;
+}
+function taskOccurrence(t,date){return Object.assign({},t,{due:date,done:!!(t.completed&&t.completed[date])})}
+function taskOn(t,date){return occursOn(t,t.due,date)?(isSeries(t)?taskOccurrence(t,date):t):null}
+function openTasks(){
+  return S.tasks.flatMap(function(t){
+    if(!isSeries(t))return t.done?[]:[t];
+    if(!t.due)return [];
+    for(var i=0,d;(d=seriesDate(t.due,t.repeat,i))&&(!t.until||d<=t.until);i++){
+      if(!t.completed||!t.completed[d])return [taskOccurrence(t,d)];
+    }
+    return [];
+  });
+}
+function doneTasks(){
+  return S.tasks.flatMap(function(t){
+    if(!isSeries(t))return t.done?[t]:[];
+    return Object.keys(t.completed||{}).filter(function(d){return t.completed[d]&&occursOn(t,t.due,d)}).map(function(d){return taskOccurrence(t,d)});
+  });
+}
+function toggleTask(id,date){
+  var t=S.tasks.find(function(a){return a.id===id});if(!t)return;
+  if(!isSeries(t))t.done=!t.done;
+  else if(occursOn(t,t.due,date)){
+    if(!t.completed)t.completed={};
+    if(t.completed[date])delete t.completed[date];else t.completed[date]=true;
+  }
+  save();
+}
 
 /* Schnelleingabe: erkennt Datum, Uhrzeit, Priorität */
 var WD=['sonntag','montag','dienstag','mittwoch','donnerstag','freitag','samstag'];
@@ -100,40 +156,89 @@ function parse(t){
   o.title=x?x.charAt(0).toUpperCase()+x.slice(1):t.trim();
   return o}
 
-function openSheet(kind,id){
+var sheetTrigger=null;
+function openSheet(kind,id,trigger){
   var it=null;if(id){var arr=kind==='task'?S.tasks:kind==='event'?S.events:S.notes;it=arr.filter(function(a){return a.id===id})[0]}
-  var type=kind==='event'?'Termin':kind==='note'?'Notiz':'Aufgabe',ed=!!it;
-  var v=it||{title:'',due:'',date:selDay,time:'',prio:'normal',area:'',text:''};
-  var h='<div class="sheet" id="sh"><div role="dialog" aria-label="Neuer Eintrag">';
-  h+='<div class="head"><h2 style="margin:0">'+(ed?'Bearbeiten':'Neu erfassen')+'</h2><button id="x" aria-label="Schließen" style="font-size:26px;padding:6px 10px">×</button></div>';
+  var type=kind==='event'?'Termin':kind==='note'?'Notiz':'Aufgabe',ed=!!it,series=ed&&isSeries(it);
+  var v=it||{title:'',due:'',date:'',time:'',prio:'normal',area:'',text:''};
+  sheetTrigger=trigger||null;
+  var h='<div class="sheet" id="sh"><div role="dialog" aria-modal="true" aria-labelledby="sheet-title">';
+  h+='<div class="head"><h2 id="sheet-title" style="margin:0">'+(series?'Serie bearbeiten':ed?'Bearbeiten':'Neu erfassen')+'</h2><button id="x" aria-label="Schließen" style="font-size:26px;padding:6px 10px">×</button></div>';
   if(!ed)h+='<div class="seg" id="seg"><button data-t="Aufgabe">Aufgabe</button><button data-t="Termin">Termin</button><button data-t="Notiz">Notiz</button></div>';
-  h+='<textarea id="f-t" rows="2" placeholder="z. B. nächsten Donnerstag Zahnarzt anrufen">'+esc(kind==='note'?(v.text||''):(v.title||''))+'</textarea>';
-  h+='<div id="more"><div class="g2"><input type="date" id="f-d" aria-label="Datum" value="'+(kind==='event'?v.date:(v.due||''))+'"><input type="time" id="f-ti" aria-label="Uhrzeit" value="'+(v.time||'')+'"></div>';
+  h+='<textarea id="f-t" rows="2" aria-label="Titel oder Notiztext" placeholder="z. B. nächsten Donnerstag Zahnarzt anrufen">'+esc(kind==='note'?(v.text||''):(v.title||''))+'</textarea>';
+  h+='<div id="more"><div class="g2"><label class="series-field"><span id="date-label">Datum</span><input type="date" id="f-d" value="'+esc(kind==='event'?(v.date||''):(v.due||''))+'"></label><label class="series-field">Uhrzeit<input type="time" id="f-ti" value="'+esc(v.time||'')+'"></label></div>';
   h+='<div class="g2" id="tk"><select id="f-p" aria-label="Priorität">'+[['low','Niedrig'],['normal','Normal'],['high','Hoch'],['urgent','Dringend']].map(function(p){return '<option value="'+p[0]+'"'+(v.prio===p[0]?' selected':'')+'>'+p[1]+'</option>'}).join('')+'</select>';
-  h+='<select id="f-a" aria-label="Lebensbereich"><option value="">Kein Bereich</option>'+AREAS.map(function(a){return '<option'+(v.area===a?' selected':'')+'>'+esc(a)+'</option>'}).join('')+'</select></div></div>';
-  h+='<button class="save" id="sv">Speichern</button>'+(ed?'<button class="del" id="dl">Löschen</button>':'')+'</div></div>';
+  h+='<select id="f-a" aria-label="Lebensbereich"><option value="">Kein Bereich</option>'+AREAS.map(function(a){return '<option'+(v.area===a?' selected':'')+'>'+esc(a)+'</option>'}).join('')+'</select></div>';
+  h+='<label class="series-field">Wiederholung<select id="f-r" aria-describedby="series-hint">'+REPEATS.map(function(r){return '<option value="'+r[0]+'"'+(v.repeat===r[0]?' selected':'')+'>'+r[1]+'</option>'}).join('')+'</select></label>';
+  h+='<label class="series-field" id="series-end" hidden>Enddatum (optional)<input type="date" id="f-u" value="'+esc(v.until||'')+'"></label>';
+  h+='<p class="series-hint" id="series-hint" hidden></p><p class="series-hint series-error" id="series-error" role="alert" hidden></p></div>';
+  h+='<button class="save" id="sv">'+(series?'Serie speichern':'Speichern')+'</button>'+(ed?'<button class="del" id="dl">'+(series?'Serie löschen':'Löschen')+'</button>':'')+'</div></div>';
   $('sheet').innerHTML=h;
+  $('app').inert=true;$('nav').inert=true;
   var cur=type;
-  function setT(t){cur=t;if($('seg'))[].forEach.call($('seg').children,function(b){b.className=b.dataset.t===t?'on':''});$('more').style.display=t==='Notiz'?'none':'block';$('tk').style.display=t==='Aufgabe'?'grid':'none'}
+  function clearSeriesError(){
+    $('series-error').hidden=true;
+    ['f-d','f-u'].forEach(function(id){$(id).removeAttribute('aria-invalid');$(id).removeAttribute('aria-describedby')});
+  }
+  function seriesError(id,msg){
+    $('series-error').hidden=false;$('series-error').textContent=msg;
+    $(id).setAttribute('aria-invalid','true');$(id).setAttribute('aria-describedby','series-error');$(id).focus();
+  }
+  function syncSeries(){
+    var active=!!$('f-r').value;
+    $('date-label').textContent=active?'Startdatum':cur==='Aufgabe'?'Fällig am':'Datum';
+    $('series-end').hidden=!active;
+    $('series-hint').hidden=!active&&!series;
+    $('series-hint').textContent=!active?'Die Wiederholung wird entfernt. Der erste Eintrag bleibt bestehen.':
+      (series?'Änderungen gelten für die ganze Serie. ':cur==='Termin'?'Ohne Startdatum oder Datum im Titel beginnt die Serie am ausgewählten Kalendertag. ':'Für eine Serie ist ein Startdatum nötig. ')+
+      (cur==='Aufgabe'?'Jede Wiederholung kann einzeln abgehakt werden.':'Die Wiederholungen erscheinen im Kalender.');
+    clearSeriesError();
+  }
+  function setT(t){cur=t;if($('seg'))[].forEach.call($('seg').children,function(b){b.className=b.dataset.t===t?'on':'';b.setAttribute('aria-pressed',b.dataset.t===t)});$('more').style.display=t==='Notiz'?'none':'block';$('tk').style.display=t==='Aufgabe'?'grid':'none';syncSeries()}
   setT(type);
   if($('seg'))$('seg').onclick=function(e){if(e.target.dataset.t)setT(e.target.dataset.t)};
   $('x').onclick=closeSheet;$('sh').onclick=function(e){if(e.target.id==='sh')closeSheet()};
-  if(!ed)setTimeout(function(){$('f-t').focus()},60);
+  $('f-r').onchange=syncSeries;$('f-d').oninput=$('f-u').oninput=clearSeriesError;
+  $('f-t').oninput=clearSeriesError;
+  $('sh').onkeydown=function(e){
+    if(e.key==='Escape'){e.preventDefault();closeSheet();return}
+    if(e.key!=='Tab')return;
+    var fields=Array.from($('sh').querySelectorAll('button,input,select,textarea')).filter(function(el){return el.getClientRects().length});
+    if(e.shiftKey&&document.activeElement===fields[0]){e.preventDefault();fields[fields.length-1].focus()}
+    else if(!e.shiftKey&&document.activeElement===fields[fields.length-1]){e.preventDefault();fields[0].focus()}
+  };
+  $(ed?'x':'f-t').focus();
   var armed=false;
-  if($('dl'))$('dl').onclick=function(){if(!armed){armed=true;$('dl').textContent='Wirklich löschen? Nochmal tippen';return}
+  if($('dl'))$('dl').onclick=function(){if(!armed){armed=true;$('dl').textContent=series?'Ganze Serie löschen? Nochmal bestätigen':'Wirklich löschen? Nochmal tippen';return}
     if(kind==='task')S.tasks=S.tasks.filter(function(a){return a.id!==id});else if(kind==='event')S.events=S.events.filter(function(a){return a.id!==id});else S.notes=S.notes.filter(function(a){return a.id!==id});
     save();closeSheet()};
   $('sv').onclick=function(){
     var raw=$('f-t').value.trim();if(!raw){$('f-t').focus();return}
     if(cur==='Notiz'){if(ed)it.text=raw;else S.notes.unshift({id:uid(),text:raw,date:today()})}
-    else{var p=parse(raw),d=$('f-d').value||p.due,ti=$('f-ti').value||p.time;
+    else{var p=ed?{title:raw,due:'',time:'',prio:'normal'}:parse(raw),d=$('f-d').value||p.due,ti=$('f-ti').value||p.time,
+          repeat=$('f-r').value,until=repeat?$('f-u').value:'';
+      if($('f-d').validity.badInput){seriesError('f-d','Gib ein gültiges Datum ein.');return}
+      if(cur==='Termin')d=d||selDay;
+      if(repeat&&(!d||!/^\d{4}-\d{2}-\d{2}$/.test(d)||ymd(pd(d))!==d)){seriesError('f-d','Gib ein gültiges Startdatum für die Serie ein.');return}
+      if(repeat&&($('f-u').validity.badInput||(until&&!/^\d{4}-\d{2}-\d{2}$/.test(until)))){seriesError('f-u','Gib ein gültiges Enddatum ein.');return}
+      if(until&&until<d){seriesError('f-u','Das Enddatum darf nicht vor dem Startdatum liegen.');return}
       if(cur==='Aufgabe'){var pr=$('f-p').value;if(pr==='normal'&&p.prio!=='normal')pr=p.prio;
-        var o={title:p.title,due:d,time:ti,prio:pr,area:$('f-a').value};
+        var o={title:p.title,due:d,time:ti,prio:pr,area:$('f-a').value,repeat:repeat,until:until};
+        if(repeat){o.completed=Object.assign({},v.completed);if(!series&&v.done&&v.due===d)o.completed[d]=true;o.done=false}
+        else if(series){o.done=!!(v.completed&&v.completed[d]);o.completed={}}
         if(ed)Object.assign(it,o);else S.tasks.push(Object.assign({id:uid(),done:false},o))}
-      else{var o2={title:p.title,date:d||selDay,time:ti};if(ed&&kind==='event')Object.assign(it,o2);else S.events.push(Object.assign({id:uid()},o2))}}
+      else{var o2={title:p.title,date:d,time:ti,repeat:repeat,until:until};if(ed&&kind==='event')Object.assign(it,o2);else S.events.push(Object.assign({id:uid()},o2))}}
     save();closeSheet()};
 }
-function closeSheet(){$('sheet').innerHTML='';render()}
+function closeSheet(){
+  var trigger=sheetTrigger;sheetTrigger=null;
+  $('sheet').innerHTML='';$('app').inert=false;$('nav').inert=false;render();
+  if(trigger){
+    var keys=Object.keys(trigger.dataset),match=Array.from(document.querySelectorAll('#app button,#nav button')).find(function(b){
+      return keys.every(function(k){return b.dataset[k]===trigger.dataset[k]})});
+    (match||document.querySelector('#nav .fab')).focus();
+  }
+}
 function bkJson(){return JSON.stringify({app:'organizer',v:1,date:new Date().toISOString(),data:S},null,1)}
 function bkMsg(t){var m=$('bkmsg');if(m)m.textContent=t}
 function backup(k){
@@ -163,16 +268,17 @@ function openImport(){
 
 function taskRow(t){
   var late=!t.done&&t.due&&t.due<today();
-  var meta=[t.due?fd(t.due):'',t.time||'',t.area||''].filter(Boolean).join(' · ');
-  return '<div class="row '+(t.done?'done ':'')+(late?'late ':'')+'p-'+t.prio+'"><button class="chk" data-c="'+t.id+'" aria-label="Erledigt umschalten">'+(t.done?'✓':'')+'</button><button class="t" data-e="'+t.id+'"><b>'+esc(t.title)+'</b>'+(meta?'<span class="meta">'+esc(meta)+'</span>':'')+'</button></div>'}
-function evRow(e){return '<div class="row"><span class="meta" style="min-width:46px">'+(e.time||'ganztägig')+'</span><button class="t" data-ev="'+e.id+'"><b>'+esc(e.title)+'</b></button></div>'}
+  var meta=[t.due?fd(t.due):'',t.time||'',t.area||'',repeatLabel(t)].filter(Boolean).join(' · ');
+  return '<div class="row '+(t.done?'done ':'')+(late?'late ':'')+'p-'+t.prio+'"><button class="chk" data-c="'+esc(t.id)+'" data-occ="'+esc(t.due||'')+'" aria-label="'+esc(t.title)+': Erledigt" aria-pressed="'+!!t.done+'">'+(t.done?'✓':'')+'</button><button class="t" data-e="'+esc(t.id)+'" data-occ="'+esc(t.due||'')+'"><b>'+esc(t.title)+'</b>'+(meta?'<span class="meta">'+esc(meta)+'</span>':'')+'</button></div>'}
+function evRow(e){return '<div class="row"><span class="meta" style="min-width:46px">'+esc(e.time||'ganztägig')+'</span><button class="t" data-ev="'+esc(e.id)+'"><b>'+esc(e.title)+'</b>'+(isSeries(e)?'<span class="meta">'+repeatLabel(e)+'</span>':'')+'</button></div>'}
 function sortT(a,b){var pr={urgent:0,high:1,normal:2,low:3};return (a.due||'9')<(b.due||'9')?-1:(a.due||'9')>(b.due||'9')?1:pr[a.prio]-pr[b.prio]}
-function evs(d){return S.events.filter(function(e){return e.date===d}).sort(function(a,b){return (a.time||'')<(b.time||'')?-1:1})}
+function evs(d){return S.events.filter(function(e){return occursOn(e,e.date,d)}).sort(function(a,b){return (a.time||'').localeCompare(b.time||'')})}
 
 function vHeute(){
   var n=new Date(),hr=n.getHours(),g=hr<11?'Guten Morgen':hr<18?'Guten Tag':'Guten Abend',td=today();
-  var ov=S.tasks.filter(function(t){return !t.done&&t.due&&t.due<td}).sort(sortT),dt=S.tasks.filter(function(t){return !t.done&&t.due===td}).sort(sortT),
-      E=evs(td),later=S.tasks.filter(function(t){return !t.done&&(!t.due||t.due>td)}).sort(sortT).slice(0,3);
+  var open=openTasks(),ov=open.filter(function(t){return t.due&&t.due<td}).sort(sortT),
+      dt=S.tasks.map(function(t){return taskOn(t,td)}).filter(function(t){return t&&!t.done}).sort(sortT),
+      E=evs(td),later=open.filter(function(t){return !t.due||t.due>td}).sort(sortT).slice(0,3);
   var h='<h1>'+g+(S.name?', '+esc(S.name):'')+'</h1><p class="sub">'+n.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})+'</p>';
   var cnt=dt.length+ov.length;
   h+='<p style="margin:14px 0 0">'+(E.length+cnt===0?'Heute steht nichts an.':'Heute: '+E.length+' '+(E.length===1?'Termin':'Termine')+', '+cnt+' '+(cnt===1?'Aufgabe':'Aufgaben')+'.')+'</p>';
@@ -183,9 +289,9 @@ function vHeute(){
   if(later.length)h+='<h2>Als Nächstes</h2>'+later.map(taskRow).join('');
   return h}
 function vAufg(){
-  var td=today(),L=S.tasks.slice();
+  var td=today(),L=flt==='erl'?doneTasks():openTasks();
   if(farea)L=L.filter(function(t){return t.area===farea});
-  if(flt==='offen')L=L.filter(function(t){return !t.done});else if(flt==='ueber')L=L.filter(function(t){return !t.done&&t.due&&t.due<td});else L=L.filter(function(t){return t.done});
+  if(flt==='ueber')L=L.filter(function(t){return t.due&&t.due<td});
   L.sort(sortT);
   var h='<h1>Aufgaben</h1>'+(farea?'<p class="sub">Bereich: '+esc(farea)+' <button data-ca="1" style="color:var(--acc)">Filter entfernen</button></p>':'');
   h+='<div class="chips">'+[['offen','Offen'],['ueber','Überfällig'],['erl','Erledigt']].map(function(c){return '<button class="chip'+(flt===c[0]?' on':'')+'" data-f="'+c[0]+'">'+c[1]+'</button>'}).join('')+'</div>';
@@ -197,15 +303,16 @@ function vKal(){
   ['Mo','Di','Mi','Do','Fr','Sa','So'].forEach(function(d){h+='<div class="h">'+d+'</div>'});
   for(var i=0;i<off;i++)h+='<div></div>';
   for(var d=1;d<=days;d++){var k=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-    var has=evs(k).length||S.tasks.some(function(t){return !t.done&&t.due===k});
+    var has=evs(k).length||S.tasks.some(function(t){var item=taskOn(t,k);return item&&!item.done});
     h+='<button class="d'+(k===today()?' today':'')+(k===selDay?' sel':'')+'" data-day="'+k+'">'+d+(has?'<i></i>':'')+'</button>'}
   h+='</div><h2>'+fd(selDay)+'</h2>';
-  var E=evs(selDay),T=S.tasks.filter(function(t){return t.due===selDay}).sort(sortT);
+  var E=evs(selDay),T=S.tasks.map(function(t){return taskOn(t,selDay)}).filter(Boolean).sort(sortT);
   h+=(E.map(evRow).join('')+T.map(taskRow).join(''))||'<div class="empty">Keine Einträge an diesem Tag.</div>';
   return h}
 function vBer(){
   var h='<h1>Bereiche</h1><p class="sub">Tippe auf einen Bereich, um seine Aufgaben zu sehen.</p><div style="margin-top:14px">';
-  AREAS.forEach(function(a){var n=S.tasks.filter(function(t){return t.area===a&&!t.done}).length;
+  var open=openTasks();
+  AREAS.forEach(function(a){var n=open.filter(function(t){return t.area===a}).length;
     h+='<button class="row ar" data-a="'+esc(a)+'"><span>'+esc(a)+'</span><span class="cnt">'+n+'</span></button>'});
   h+='</div><h2>Notizen</h2>';
   h+=S.notes.length?S.notes.map(function(n){return '<button class="row" data-n="'+n.id+'" style="width:100%"><span class="t"><b style="white-space:pre-wrap">'+esc(n.text)+'</b><span class="meta">'+fd(n.date)+'</span></span></button>'}).join(''):'<div class="empty">Noch keine Notizen. Wähle beim Erfassen „Notiz“.</div>';
@@ -221,11 +328,15 @@ function render(){
 document.addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b)return;var d=b.dataset;
   if(d.tab){tab=d.tab;if(tab!=='aufg')farea='';window.scrollTo(0,0)}
-  else if(d.new){openSheet('task');return}
-  else if(d.c){var t=S.tasks.filter(function(a){return a.id===d.c})[0];if(t){t.done=!t.done;save()}}
-  else if(d.e){openSheet('task',d.e);return}
-  else if(d.ev){openSheet('event',d.ev);return}
-  else if(d.n){openSheet('note',d.n);return}
+  else if(d.new){openSheet(tab==='kal'?'event':'task',null,b);return}
+  else if(d.c){
+    toggleTask(d.c,d.occ);render();
+    var checks=Array.from(document.querySelectorAll('[data-c]')).filter(function(btn){return btn.dataset.c===d.c});
+    (checks.find(function(btn){return btn.dataset.occ===d.occ})||checks[0]||document.querySelector('#nav .fab')).focus();return
+  }
+  else if(d.e){openSheet('task',d.e,b);return}
+  else if(d.ev){openSheet('event',d.ev,b);return}
+  else if(d.n){openSheet('note',d.n,b);return}
   else if(d.bk){backup(d.bk);return}
   else if(d.f){flt=d.f}
   else if(d.ca){farea=''}
