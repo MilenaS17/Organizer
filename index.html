@@ -38,6 +38,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .chips{display:flex;gap:8px;overflow-x:auto;margin:16px 0 4px;padding-bottom:4px}
 .chip{padding:8px 14px;border-radius:20px;border:1px solid var(--line);white-space:nowrap;min-height:40px}
 .chip.on{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
+.cal-filters{flex-wrap:wrap;overflow:visible;padding-bottom:0}
+.cal-filters .chip{min-height:44px;font-size:14px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .cal-filters .chip.on{background:#ECA1AE;color:#1C1617}}
+:root[data-theme="dark"] .cal-filters .chip.on{background:#ECA1AE;color:#1C1617}
 .empty{color:var(--mute);padding:14px 2px}
 nav{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));z-index:5}
 nav .in{display:flex;width:100%;max-width:560px;align-items:center}
@@ -297,17 +301,24 @@ function vAufg(){
   h+='<div class="chips">'+[['offen','Offen'],['ueber','Überfällig'],['erl','Erledigt']].map(function(c){return '<button class="chip'+(flt===c[0]?' on':'')+'" data-f="'+c[0]+'">'+c[1]+'</button>'}).join('')+'</div>';
   h+=L.length?L.map(taskRow).join(''):'<div class="empty">'+(flt==='offen'?'Keine offenen Aufgaben.':flt==='ueber'?'Nichts überfällig.':'Noch nichts erledigt.')+'</div>';
   return h}
+var calFilter='all';
 function vKal(){
   var y=calM.getFullYear(),m=calM.getMonth(),first=new Date(y,m,1),off=(first.getDay()+6)%7,days=new Date(y,m+1,0).getDate();
-  var h='<div class="head"><h1>'+first.toLocaleDateString('de-DE',{month:'long',year:'numeric'})+'</h1><span><button data-m="-1" aria-label="Voriger Monat" style="font-size:24px;padding:8px 12px">‹</button><button data-m="1" aria-label="Nächster Monat" style="font-size:24px;padding:8px 12px">›</button></span></div><div class="cal">';
+  var showTasks=calFilter!=='events',showEvents=calFilter!=='tasks';
+  var h='<div class="head"><h1>'+first.toLocaleDateString('de-DE',{month:'long',year:'numeric'})+'</h1><span><button data-m="-1" aria-label="Voriger Monat" style="font-size:24px;padding:8px 12px">‹</button><button data-m="1" aria-label="Nächster Monat" style="font-size:24px;padding:8px 12px">›</button></span></div>';
+  h+='<div class="chips cal-filters" role="group" aria-label="Kalendereinträge filtern">'+[['all','Alles'],['tasks','Aufgaben'],['events','Termine']].map(function(c){
+    var active=calFilter===c[0];
+    return '<button class="chip'+(active?' on':'')+'" data-kf="'+c[0]+'" aria-pressed="'+active+'">'+c[1]+'</button>';
+  }).join('')+'</div><div class="cal">';
   ['Mo','Di','Mi','Do','Fr','Sa','So'].forEach(function(d){h+='<div class="h">'+d+'</div>'});
   for(var i=0;i<off;i++)h+='<div></div>';
   for(var d=1;d<=days;d++){var k=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-    var has=evs(k).length||S.tasks.some(function(t){var item=taskOn(t,k);return item&&!item.done});
+    var has=(showEvents&&S.events.some(function(e){return occursOn(e,e.date,k)}))||
+      (showTasks&&S.tasks.some(function(t){return occursOn(t,t.due,k)}));
     h+='<button class="d'+(k===today()?' today':'')+(k===selDay?' sel':'')+'" data-day="'+k+'">'+d+(has?'<i></i>':'')+'</button>'}
   h+='</div><h2>'+fd(selDay)+'</h2>';
-  var E=evs(selDay),T=S.tasks.map(function(t){return taskOn(t,selDay)}).filter(Boolean).sort(sortT);
-  h+=(E.map(evRow).join('')+T.map(taskRow).join(''))||'<div class="empty">Keine Einträge an diesem Tag.</div>';
+  var E=showEvents?evs(selDay):[],T=showTasks?S.tasks.map(function(t){return taskOn(t,selDay)}).filter(Boolean).sort(sortT):[];
+  h+=(E.map(evRow).join('')+T.map(taskRow).join(''))||'<div class="empty">Keine '+(calFilter==='tasks'?'Aufgaben':calFilter==='events'?'Termine':'Einträge')+' an diesem Tag.</div>';
   return h}
 function vBer(){
   var h='<h1>Bereiche</h1><p class="sub">Tippe auf einen Bereich, um seine Aufgaben zu sehen.</p><div style="margin-top:14px">';
@@ -338,6 +349,7 @@ document.addEventListener('click',function(e){
   else if(d.ev){openSheet('event',d.ev,b);return}
   else if(d.n){openSheet('note',d.n,b);return}
   else if(d.bk){backup(d.bk);return}
+  else if(d.kf){calFilter=d.kf;render();document.querySelector('[data-kf][aria-pressed="true"]').focus();return}
   else if(d.f){flt=d.f}
   else if(d.ca){farea=''}
   else if(d.a){farea=d.a;flt='offen';tab='aufg'}
